@@ -329,22 +329,18 @@
       </div>
     </footer>
   </div>
-  <script>
+
+    <script>
     const CONFIG = {
-      CHAIN_ID_HEX: "0x1863D", // 99901
-      CHAIN_NAME: "Elysium",
-      RPC_URL: "https://elysium.network", 
-      SYMBOL: "HYPE",
-      TOKEN_ADDRESS: "0xEdb963Ed6EFe231F6327c87a42ED49aBE2447AFa",
+      CHAIN_ID_HEX: "0x45c", // 1116 (Core Blockchain Mainnet)
+      CHAIN_NAME: "Core Blockchain Mainnet",
+      RPC_URL: "https://rpc.coredao.org",
+      EXPLORER_URL: "https://scan.coredao.org",
+      SYMBOL: "CORE",
+      // GANTI DENGAN ALAMAT KONTRAK TOKEN ERC-20 ANDA DI JARINGAN COREDAO
+      TOKEN_ADDRESS: "0x40375C92d9FAf44d2f9db9Bd9ba41a3317a2404f", // Contoh: WCORE
       DEAD_ADDRESS: "0x000000000000000000000000000000000000dEaD"
     };
-
-    const ERC20_ABI = [
-      "function totalSupply() view returns (uint256)",
-      "function balanceOf(address owner) view returns (uint256)",
-      "function decimals() view returns (uint8)",
-      "function transfer(address to, uint256 amount) returns (bool)"
-    ];
 
     let userAddress = null;
     let tokenDecimals = 18;
@@ -361,7 +357,7 @@
 
     function copyContract() {
       navigator.clipboard.writeText(CONFIG.TOKEN_ADDRESS);
-      alert("Contract address copied!");
+      alert("Alamat kontrak disalin!");
     }
 
     function setPercent(pct) {
@@ -374,13 +370,13 @@
       const resBox = document.getElementById("verify-result");
       resBox.style.display = "block";
       if (!val) {
-        resBox.innerText = "Please paste a contract address first.";
+        resBox.innerText = "Tempelkan alamat kontrak terlebih dahulu.";
         resBox.style.color = "var(--muted)";
       } else if (val === CONFIG.TOKEN_ADDRESS.toLowerCase()) {
-        resBox.innerText = "✓ ORIGINAL CONTRACT — Matches the verified deployment.";
+        resBox.innerText = "✓ KONTRAK ASLI — Sesuai dengan alamat kontrak resmi di CoreDAO.";
         resBox.style.color = "var(--accent)";
       } else {
-        resBox.innerText = "✕ UNVERIFIED / COPY — Does not match the original contract address.";
+        resBox.innerText = "✕ TIDAK TERVERIFIKASI — Bukan alamat kontrak yang terdaftar.";
         resBox.style.color = "var(--orange)";
       }
     }
@@ -392,24 +388,57 @@
       box.innerText = msg;
     }
 
+    function encodeAddress(addr) {
+      return addr.toLowerCase().replace("0x", "").padStart(64, "0");
+    }
+
+    function parseAmountToHex(amountStr, decimals) {
+      const parts = amountStr.split(".");
+      const whole = BigInt(parts[0] || "0");
+      const fracStr = (parts[1] || "").padEnd(decimals, "0").slice(0, decimals);
+      const frac = BigInt(fracStr || "0");
+      const total = whole * (BigInt(10) ** BigInt(decimals)) + frac;
+      return total.toString(16).padStart(64, "0");
+    }
+
+    function formatUnitsHex(hexVal, decimals) {
+      if (!hexVal || hexVal === "0x") return 0;
+      const val = BigInt(hexVal);
+      const divisor = BigInt(10) ** BigInt(decimals);
+      const whole = Number(val / divisor);
+      const rem = Number((val % divisor) * BigInt(10000) / divisor) / 10000;
+      return whole + rem;
+    }
+
+    async function ethCall(data) {
+      // Baca langsung via RPC publik CoreDAO agar muncul meski wallet belum konek
+      const res = await fetch(CONFIG.RPC_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "eth_call",
+          params: [{ to: CONFIG.TOKEN_ADDRESS, data: data }, "latest"]
+        })
+      });
+      const json = await res.json();
+      if (json.error) throw new Error(json.error.message);
+      return json.result;
+    }
+
     async function loadBlockchainData() {
       try {
-        const provider = window.ethereum 
-          ? new ethers.BrowserProvider(window.ethereum) 
-          : new ethers.JsonRpcProvider(CONFIG.RPC_URL);
-          
-        const contract = new ethers.Contract(CONFIG.TOKEN_ADDRESS, ERC20_ABI, provider);
-
-        const [decimals, supply, burned] = await Promise.all([
-          contract.decimals(),
-          contract.totalSupply(),
-          contract.balanceOf(CONFIG.DEAD_ADDRESS)
+        const [decHex, supplyHex, burnedHex] = await Promise.all([
+          ethCall("0x313ce567"),
+          ethCall("0x18160ddd"),
+          ethCall("0x70a08231" + encodeAddress(CONFIG.DEAD_ADDRESS))
         ]);
 
-        tokenDecimals = Number(decimals);
-        const totalNum = Number(ethers.formatUnits(supply, tokenDecimals));
-        const burnedNum = Number(ethers.formatUnits(burned, tokenDecimals));
-        const circNum = totalNum - burnedNum;
+        tokenDecimals = parseInt(decHex, 16) || 18;
+        const totalNum = formatUnitsHex(supplyHex, tokenDecimals);
+        const burnedNum = formatUnitsHex(burnedHex, tokenDecimals);
+        const circNum = Math.max(0, totalNum - burnedNum);
         const pct = totalNum > 0 ? ((burnedNum / totalNum) * 100) : 0;
 
         document.getElementById("stat-supply").innerText = totalNum.toLocaleString("en-US", { maximumFractionDigits: 0 });
@@ -420,24 +449,34 @@
         document.getElementById("furnace-bar").style.width = Math.min(pct * 10, 100) + "%";
 
         if (userAddress) {
-          const bal = await contract.balanceOf(userAddress);
-          rawUserBalance = Number(ethers.formatUnits(bal, tokenDecimals));
+          const balHex = await ethCall("0x70a08231" + encodeAddress(userAddress));
+          rawUserBalance = formatUnitsHex(balHex, tokenDecimals);
           document.getElementById("user-balance").innerText = rawUserBalance.toFixed(4);
         }
       } catch (err) {
         console.error(err);
-        document.getElementById("stat-supply").innerText = "Connect Wallet";
-        document.getElementById("stat-burned").innerText = "Connect Wallet";
+        document.getElementById("stat-supply").innerText = "Cek Kontrak";
+        document.getElementById("stat-burned").innerText = "Cek Kontrak";
         document.getElementById("stat-circulating").innerText = "—";
       }
     }
 
     async function connectWallet() {
       if (!window.ethereum) {
-        alert("Buka link ini di dalam browser aplikasi dompet Web3 (MetaMask / Rabby / Trust Wallet).");
+        alert("Buka link ini lewat browser di dalam aplikasi dompet EVM Anda (MetaMask, OKX Wallet, Bitget Wallet, atau Trust Wallet).");
         return;
       }
+
       try {
+        const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
+        userAddress = accounts[0];
+
+        document.getElementById("btn-connect").innerText = `${userAddress.slice(0, 6)}...${userAddress.slice(-4)}`;
+        const burnBtn = document.getElementById("btn-burn");
+        burnBtn.disabled = false;
+        burnBtn.innerText = "Burn Tokens Now";
+        showStatus("Dompet terhubung ke CoreDAO: " + userAddress);
+
         try {
           await window.ethereum.request({
             method: "wallet_switchEthereumChain",
@@ -451,24 +490,16 @@
                 chainId: CONFIG.CHAIN_ID_HEX,
                 chainName: CONFIG.CHAIN_NAME,
                 rpcUrls: [CONFIG.RPC_URL],
+                blockExplorerUrls: [CONFIG.EXPLORER_URL],
                 nativeCurrency: { name: CONFIG.SYMBOL, symbol: CONFIG.SYMBOL, decimals: 18 }
               }]
             });
           }
         }
 
-        const provider = new ethers.BrowserProvider(window.ethereum);
-        const accounts = await provider.send("eth_requestAccounts", []);
-        userAddress = accounts[0];
-
-        document.getElementById("btn-connect").innerText = `${userAddress.slice(0, 6)}...${userAddress.slice(-4)}`;
-        const burnBtn = document.getElementById("btn-burn");
-        burnBtn.disabled = false;
-        burnBtn.innerText = "Burn Tokens Now";
-
         loadBlockchainData();
       } catch (err) {
-        showStatus("Gagal menghubungkan dompet: " + err.message, true);
+        showStatus("Gagal menghubungkan dompet: " + (err.message || err), true);
       }
     }
 
@@ -478,23 +509,25 @@
         showStatus("Masukkan jumlah token yang valid.", true);
         return;
       }
+
       try {
-        showStatus("Menunggu konfirmasi di dompet Anda...");
-        const provider = new ethers.BrowserProvider(window.ethereum);
-        const signer = await provider.getSigner();
-        const contract = new ethers.Contract(CONFIG.TOKEN_ADDRESS, ERC20_ABI, signer);
+        showStatus("Menunggu konfirmasi transaksi di dompet Anda...");
+        const txData = "0xa9059cbb" + encodeAddress(CONFIG.DEAD_ADDRESS) + parseAmountToHex(amountStr, tokenDecimals);
 
-        const amountInWei = ethers.parseUnits(amountStr, tokenDecimals);
-        const tx = await contract.transfer(CONFIG.DEAD_ADDRESS, amountInWei);
+        const txHash = await window.ethereum.request({
+          method: "eth_sendTransaction",
+          params: [{
+            from: userAddress,
+            to: CONFIG.TOKEN_ADDRESS,
+            data: txData
+          }]
+        });
 
-        showStatus(`Transaksi terkirim! Menunggu konfirmasi... Hash: ${tx.hash}`);
-        await tx.wait();
-
-        showStatus(`Berhasil! Token telah dibakar selamanya. Hash: ${tx.hash}`);
+        showStatus(`Berhasil! Transaksi burn terkirim. Hash: ${txHash}`);
         document.getElementById("input-burn").value = "";
-        loadBlockchainData();
+        setTimeout(loadBlockchainData, 4000);
       } catch (err) {
-        showStatus(`Gagal: ${err.reason || err.message}`, true);
+        showStatus("Transaksi dibatalkan atau gagal: " + (err.message || err), true);
       }
     }
 
