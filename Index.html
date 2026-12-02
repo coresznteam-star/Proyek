@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Token Watch — Live On-Chain Dashboard</title>
+  <script src="https://tailwindcss.com"></script>
+  <script src="https://cloudflare.com"></script>
+</head>
+<body class="bg-zinc-950 text-zinc-100 min-h-screen font-sans p-4 sm:p-8 flex items-center justify-center">
+
+  <div class="w-full max-w-3xl bg-zinc-900/60 border border-zinc-800 p-6 sm:p-8 rounded-2xl shadow-2xl space-y-6">
+    <!-- Header -->
+    <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-zinc-800 pb-5">
+      <div>
+        <h1 class="text-2xl font-bold text-emerald-400">Token Watch</h1>
+        <p id="display-contract" class="text-xs text-zinc-400 font-mono mt-1 break-all"></p>
+      </div>
+      <button id="btn-connect" onclick="connectWallet()" class="bg-emerald-500 hover:bg-emerald-600 text-zinc-950 font-semibold px-5 py-2.5 rounded-lg text-sm transition cursor-pointer">
+        Connect Wallet
+      </button>
+    </div>
+
+    <!-- Statistik On-Chain -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div class="bg-zinc-950 border border-zinc-800 p-5 rounded-xl">
+        <p class="text-sm text-zinc-400">Total Supply</p>
+        <p id="stat-supply" class="text-2xl font-bold mt-1">Memuat...</p>
+      </div>
+      <div class="bg-zinc-950 border border-zinc-800 p-5 rounded-xl">
+        <p class="text-sm text-zinc-400">Burned Forever (0x...dEaD)</p>
+        <p id="stat-burned" class="text-2xl font-bold text-orange-400 mt-1">Memuat...</p>
+      </div>
+    </div>
+
+    <!-- Form Burn Token -->
+    <div class="bg-zinc-950 border border-zinc-800 p-6 rounded-xl space-y-4">
+      <h2 class="text-lg font-semibold text-white">Burn Token Anda</h2>
+      <p class="text-sm text-zinc-400">
+        Token akan dikirim secara permanen ke alamat <span class="font-mono text-zinc-300">0x...dEaD</span> dan tidak dapat dikembalikan.
+      </p>
+
+      <div class="space-y-4 pt-2">
+        <div>
+          <div class="flex justify-between text-xs text-zinc-400 mb-1.5">
+            <span>Jumlah Token</span>
+            <span>Saldo Anda: <strong id="user-balance" class="text-zinc-200">0.0000</strong></span>
+          </div>
+          <input id="input-burn" type="number" step="any" placeholder="0.0" class="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-4 py-2.5 text-white focus:outline-none focus:border-emerald-500" />
+        </div>
+
+        <button id="btn-burn" onclick="handleBurn()" disabled class="w-full bg-orange-500 hover:bg-orange-600 disabled:bg-zinc-800 disabled:text-zinc-500 text-white font-semibold py-2.5 rounded-lg transition cursor-pointer disabled:cursor-not-allowed">
+          Hubungkan Dompet Terlebih Dahulu
+        </button>
+      </div>
+
+      <div id="status-box" class="hidden text-xs text-emerald-400 bg-zinc-900 p-3 rounded border border-zinc-800 break-all"></div>
+    </div>
+  </div>
+
+  <script>
+    // ==========================================
+    // KONFIGURASI JARINGAN & KONTRAK (UBAH DI SINI)
+    // ==========================================
+    const CONFIG = {
+      CHAIN_ID_HEX: "0x1863D", // 99901 (Elysium) dalam format Hex
+      CHAIN_NAME: "Elysium",
+      RPC_URL: "https://elysium.network",
+      SYMBOL: "HYPE",
+      TOKEN_ADDRESS: "0xEdb963Ed6EFe231F6327c87a42ED49aBE2447AFa",
+      DEAD_ADDRESS: "0x000000000000000000000000000000000000dEaD"
+    };
+
+    const ERC20_ABI = [
+      "function totalSupply() view returns (uint256)",
+      "function balanceOf(address owner) view returns (uint256)",
+      "function decimals() view returns (uint8)",
+      "function transfer(address to, uint256 amount) returns (bool)"
+    ];
+
+    let userAddress = null;
+    let tokenDecimals = 18;
+
+    document.getElementById("display-contract").innerText = CONFIG.TOKEN_ADDRESS;
+
+    function showStatus(msg, isError = false) {
+      const box = document.getElementById("status-box");
+      box.classList.remove("hidden", "text-emerald-400", "text-red-400");
+      box.classList.add(isError ? "text-red-400" : "text-emerald-400");
+      box.innerText = msg;
+    }
+
+    async function loadBlockchainData() {
+      try {
+        const provider = new ethers.JsonRpcProvider(CONFIG.RPC_URL);
+        const contract = new ethers.Contract(CONFIG.TOKEN_ADDRESS, ERC20_ABI, provider);
+
+        const [decimals, supply, burned] = await Promise.all([
+          contract.decimals(),
+          contract.totalSupply(),
+          contract.balanceOf(CONFIG.DEAD_ADDRESS)
+        ]);
+
+        tokenDecimals = Number(decimals);
+        document.getElementById("stat-supply").innerText = Number(ethers.formatUnits(supply, tokenDecimals)).toLocaleString("en-US", { maximumFractionDigits: 2 });
+        document.getElementById("stat-burned").innerText = Number(ethers.formatUnits(burned, tokenDecimals)).toLocaleString("en-US", { maximumFractionDigits: 2 });
+
+        if (userAddress) {
+          const bal = await contract.balanceOf(userAddress);
+          document.getElementById("user-balance").innerText = Number(ethers.formatUnits(bal, tokenDecimals)).toFixed(4);
+        }
+      } catch (err) {
+        console.error(err);
+        document.getElementById("stat-supply").innerText = "Error RPC";
+        document.getElementById("stat-burned").innerText = "Error RPC";
+      }
+    }
+
+    async function switchNetwork() {
+      try {
+        await window.ethereum.request({
+          method: "wallet_switchEthereumChain",
+          params: [{ chainId: CONFIG.CHAIN_ID_HEX }]
+        });
+      } catch (switchError) {
+        if (switchError.code === 4902) {
+          await window.ethereum.request({
+            method: "wallet_addEthereumChain",
+            params: [{
+              chainId: CONFIG.CHAIN_ID_HEX,
+              chainName: CONFIG.CHAIN_NAME,
+              rpcUrls: [CONFIG.RPC_URL],
+              nativeCurrency: { name: CONFIG.SYMBOL, symbol: CONFIG.SYMBOL, decimals: 18 }
+            }]
+          });
+        }
+      }
+    }
+
+    async function connectWallet() {
+      if (!window.ethereum) {
+        showStatus("Dompet Web3 (MetaMask/Rabby) tidak terdeteksi.", true);
+        return;
+      }
+
+      try {
+        await switchNetwork();
+        const provider = new ethers.BrowserProvider(window.ethereum);
+        const accounts = await provider.send("eth_requestAccounts", []);
+        userAddress = accounts[0];
+
+        document.getElementById("btn-connect").innerText = `${userAddress.slice(0, 6)}...${userAddress.slice(-4)}`;
+        const burnBtn = document.getElementById("btn-burn");
+        burnBtn.disabled = false;
+        burnBtn.innerText = "Burn Sekarang";
+
+        loadBlockchainData();
+      } catch (err) {
+        showStatus("Gagal menghubungkan dompet atau mengganti jaringan.", true);
+      }
+    }
+
+    async function handleBurn() {
+      const amountStr = document.getElementById("input-burn").value;
+      if (!userAddress || !amountStr || Number(amountStr) <= 0) {
+        showStatus("Masukkan jumlah token yang valid.", true);
+        return;
+      }
+
+      try {
+        showStatus("Menunggu konfirmasi transaksi di dompet Anda...");
+        const provider = new ethers.BrowserProvider(window.ethereum);
+        const signer = await provider.getSigner();
+        const contract = new ethers.Contract(CONFIG.TOKEN_ADDRESS, ERC20_ABI, signer);
+
+        const amountInWei = ethers.parseUnits(amountStr, tokenDecimals);
+        const tx = await contract.transfer(CONFIG.DEAD_ADDRESS, amountInWei);
+
+        showStatus(`Transaksi dikirim! Menunggu konfirmasi... Hash: ${tx.hash}`);
+        await tx.wait();
+
+        showStatus(`Berhasil! Token telah dibakar selamanya. Hash: ${tx.hash}`);
+        document.getElementById("input-burn").value = "";
+        loadBlockchainData();
+      } catch (err) {
+        showStatus(`Transaksi gagal: ${err.reason || err.message}`, true);
+      }
+    }
+
+    window.addEventListener("DOMContentLoaded", loadBlockchainData);
+  </script>
+</body>
+</html>
